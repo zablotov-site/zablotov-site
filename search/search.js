@@ -52,32 +52,82 @@
   }
   function ready() { box.disabled = false; box.focus(); if (box.value.trim()) run(); else renderEmpty(); }
 
-  // ---------- references (e.g. "ירמיהו ה" / "תהלים כג ד") ----------
+  // ---------- references ("ירמיהו ל", "קאפיטל יח", "חלק א תורה ו", "תהילים פרק כג פסוק ד") ----------
+  var KW = { ch: ['קאפיטל', 'קפיטל', 'פרק', 'קאפ', 'פ', 'chapter', 'ch'], v: ['פסוק', 'פס', 'verse', 'v'], pt: ['חלק', 'חלק', 'part'], to: ['תורה'], si: ['סימנ', 'סימן', 'סעיפ', 'אות'] };
+  function kwOf(w) { for (var k in KW) if (KW[k].indexOf(w) >= 0) return k; var m = /^(קאפיטל|קפיטל|פרק|פסוק|חלק|תורה|סימנ|סימן)(\d{1,3})$/.exec(w); if (m) return { ch: 'ch', v: 'v', pt: 'pt', to: 'to', 'סימנ': 'si', 'סימן': 'si' }[m[1] === 'קאפיטל' || m[1] === 'קפיטל' || m[1] === 'פרק' ? 'x' : 'x'] || null; return null; }
   function parseRef(q) {
-    var t = norm(q).split(' ').filter(Boolean); if (!t.length) return [];
-    var out = [];
+    var raw = norm(q).split(' ').filter(Boolean), cards = [], pure = false;
+    if (!raw.length) return { cards: cards, pure: false };
+    // split glued forms like "קאפיטל18"
+    var t = [];
+    raw.forEach(function (w) { var m = /^(קאפיטל|קפיטל|פרק|פסוק|חלק|תורה|סימנ)([0-9]{1,3})$/.exec(w); if (m) { t.push(m[1]); t.push(m[2]); } else t.push(w); });
     var nach = eng.sources.filter(function (s) { return s.kind === 'nach'; });
-    var i, n, b;
-    for (n = Math.min(3, t.length); n >= 1; n--) {
-      var name = Z.skel(t.slice(0, n).join(' ')), found = null;
-      nach.forEach(function (s) { s.books.forEach(function (bk, bi) { if (!found && Z.skel(norm(bk.h)) === name) found = { s: s, b: bk }; }); });
-      if (found) {
-        var rest = t.slice(n), ch = rest.length ? Z.gem(rest[0]) : 0, vs = rest.length > 1 ? Z.gem(rest[1]) : 0;
-        var d = found.b, label = d.h;
-        var url = '/nach/read/?b=' + d.s;
-        if (ch > 0) { url += '&c=' + ch; label += ' · קאפיטל ' + hn(ch); if (vs > 0) { url += '&v=' + (vs - 1); label += ' · פסוק ' + hn(vs); } }
-        else label = 'ספר ' + label;
-        out.push({ title: label, sub: found.b.sec, url: url });
-        break;
+    var books = []; nach.forEach(function (s) { s.books.forEach(function (bk) { books.push(bk); }); });
+    var used = t.map(function () { return false; }), book = null, i, n;
+    // book name anywhere
+    outer: for (i = 0; i < t.length; i++) {
+      for (n = Math.min(3, t.length - i); n >= 1; n--) {
+        var name = Z.skel(t.slice(i, i + n).join(' '));
+        for (var k = 0; k < books.length; k++) if (Z.skel(norm(books[k].h)) === name && (n > 1 || t[i].length >= 3)) { book = books[k]; for (var u = 0; u < n; u++) used[i + u] = true; break outer; }
       }
     }
-    if (/^(ליקוטי|מוהרנ|מוהרנ)/.test(t[0])) {
-      var r2 = t.filter(function (x) { return x !== 'ליקוטי' && x !== 'מוהרנ' && x !== 'תורה' && x !== 'חלק'; });
-      var part = r2.indexOf('תניינא') >= 0 || r2.indexOf('תנינא') >= 0 ? 2 : 1, num = 0;
-      r2.forEach(function (x) { if (!num && Z.gem(x) > 0) num = Z.gem(x); });
-      if (num) out.push({ title: 'ליקוטי מוהר״ן · חלק ' + (part === 1 ? 'א׳' : 'ב׳') + ' · תורה ' + hn(num), sub: '', url: '/moharan/read/?p=' + part + '&t=' + num });
+    var moh = false;
+    t.forEach(function (w, j) { if (w === 'ליקוטי' || w === 'מוהרנ' || w === 'מוהרנ') { moh = true; used[j] = true; } });
+    var f = {}, free = [];
+    for (i = 0; i < t.length; i++) {
+      if (used[i]) continue;
+      var kw = null;
+      for (var key in KW) if (KW[key].indexOf(t[i]) >= 0 && !(key === 'ch' && (t[i] === 'פ'))) kw = key;
+      if (t[i] === 'תניינא' || t[i] === 'תנינא') { f.pt = 2; used[i] = true; moh = true; continue; }
+      if (kw) {
+        used[i] = true;
+        var nx = t[i + 1], g = nx ? Z.gem(nx) : 0;
+        if (g > 0 && !used[i + 1] && !(KW.ch.concat(KW.v, KW.pt, KW.to, KW.si).indexOf(nx) >= 0)) { f[kw] = g; used[i + 1] = true; }
+        if (kw === 'pt' || kw === 'to' || kw === 'si') moh = true;
+      }
     }
-    return out;
+    for (i = 0; i < t.length; i++) if (!used[i] && Z.gem(t[i]) > 0 && t[i].length <= 3) { free.push(Z.gem(t[i])); }
+    var leftover = t.filter(function (w, j) { return !used[j] && !(Z.gem(w) > 0 && w.length <= 3); }).length;
+    var hasKw = Object.keys(f).length > 0;
+    function add(title, sub, url, kind) { cards.push({ title: title, sub: sub || '', url: url, kind: kind || '' }); }
+    if (book) {
+      var ch = f.ch || f.to || free[0] || 0, vs = f.v || (f.ch || free.length > 1 ? (f.ch ? free[0] : free[1]) : 0) || 0;
+      if (!f.ch && !f.to && free.length) { ch = free[0]; vs = f.v || free[1] || 0; }
+      var label = book.h, url = '/nach/read/?b=' + book.s;
+      if (ch > 0 && ch <= book.c) { url += '&c=' + ch; label += ' · קאפיטל ' + hn(ch); if (vs > 0) { url += '&v=' + (vs - 1); label += ' · פסוק ' + hn(vs); } }
+      else if (ch > book.c) { label = book.h + ' · קאפיטל ' + hn(ch) + ' (דער ספר האט נאר ' + hn(book.c) + ' קאפיטלעך)'; url = '/nach/read/?b=' + book.s + '&c=' + book.c; }
+      else label = 'ספר ' + label;
+      add(label, book.sec, url);
+      pure = leftover === 0 && (ch > 0 || t.length === (used.filter(Boolean).length));
+    } else if (moh) {
+      var part = f.pt || 1, tor = f.to || (f.ch || f.v || free[0] || 0), sim = f.si || (f.to ? (f.v || free[0] || 0) : 0);
+      if (!f.to && f.pt && (f.v || f.ch || free.length)) tor = f.v || f.ch || free[0];
+      if (f.to && f.pt === undefined && free.length > 1) { part = free[0]; }
+      if (!f.pt && !f.to && !f.si && t.some(function (w) { return w === 'ליקוטי' || w === 'מוהרנ'; }) && free.length) { tor = free[0]; }
+      if (part > 2) part = 1;
+      var pl = 'ליקוטי מוהר״ן · חלק ' + (part === 1 ? 'א׳' : 'ב׳');
+      if (tor > 0) {
+        var url2 = '/moharan/read/?p=' + part + '&t=' + tor, l2 = pl + ' · תורה ' + hn(tor);
+        if (sim > 0) { url2 += '&s=' + sim; l2 += ' · סימן ' + hn(sim); }
+        add(l2, 'ליקוטי מוהר״ן', url2);
+        if (!f.to && !f.si && (f.v || f.ch)) add('ליקוטי מוהר״ן · חלק ' + (part === 1 ? 'א׳' : 'ב׳') + ' · תורה ' + hn(tor) + ' · סימן א׳', 'אנהייב פון דער תורה', '/moharan/read/?p=' + part + '&t=' + tor + '&s=1');
+      } else add(pl + ' · אלע תורות', 'ליקוטי מוהר״ן', '/moharan/');
+      pure = leftover === 0 || (t.length - used.filter(Boolean).length) === free.length;
+    } else if ((f.ch || f.v) && !f.pt) {
+      var c2 = f.ch || free[0] || 0, v2 = f.v || (f.ch ? free[0] : free[1]) || 0;
+      if (!f.ch && f.v) c2 = free[0] || 0;
+      if (c2 > 0) {
+        books.forEach(function (bk) {
+          if (c2 <= bk.c) {
+            var u2 = '/nach/read/?b=' + bk.s + '&c=' + c2, l3 = bk.h + ' ' + hn(c2);
+            if (v2 > 0) { u2 += '&v=' + (v2 - 1); l3 += ':' + hn(v2); }
+            add(l3, bk.sec, u2, 'chip');
+          }
+        });
+        pure = leftover === 0;
+      }
+    } else if (free.length && t.length === free.length && free.length <= 2 && false) { }
+    return { cards: cards, pure: pure && cards.length > 0 };
   }
 
   // ---------- rendering ----------
@@ -135,15 +185,22 @@
     emptyEl.innerHTML = h; emptyEl.hidden = false;
   }
   function render(out, q) {
-    lastOut = out; emptyEl.hidden = true;
+    lastOut = out; emptyEl.hidden = true; chipsEl.hidden = false;
     var counts = { all: 0, tanach: 0, moharan: 0, sefarim: 0, site: 0 };
     out.results.forEach(function (r) { counts.all++; counts[groupOf(r.id)]++; });
     chipsEl.hidden = false;
     chipsEl.innerHTML = GROUPS.map(function (g) { return '<button type="button" data-g="' + g[0] + '"' + (group === g[0] ? ' aria-pressed="true"' : '') + '>' + g[1] + (counts[g[0]] ? ' <em>' + counts[g[0]] + '</em>' : '') + '</button>'; }).join('');
     jumpEl.innerHTML = '';
-    parseRef(q).forEach(function (j) {
+    var pr = parseRef(q), chips = pr.cards.filter(function (j) { return j.kind === 'chip'; });
+    pr.cards.filter(function (j) { return j.kind !== 'chip'; }).forEach(function (j) {
       var a = document.createElement('a'); a.className = 'sr-jump'; a.href = j.url; a.innerHTML = '<span>גיי גלייך צו</span><b>' + esc(j.title) + '</b>' + (j.sub ? '<em>' + esc(j.sub) + '</em>' : ''); jumpEl.appendChild(a);
     });
+    if (chips.length) {
+      var g = document.createElement('div'); g.className = 'sr-chipgrid';
+      g.innerHTML = '<p>דער זעלבער קאפיטל אין ' + chips.length + ' ביכער:</p>' + chips.map(function (j) { return '<a href="' + esc(j.url) + '">' + esc(j.title) + '</a>'; }).join('');
+      jumpEl.appendChild(g);
+    }
+    if (pr.pure) { list.innerHTML = ''; metaEl.textContent = ''; moreEl.hidden = true; chipsEl.hidden = true; return; }
     var res = out.results.filter(function (r) { return group === 'all' || groupOf(r.id) === group; });
     list.innerHTML = '';
     var extra = [];
